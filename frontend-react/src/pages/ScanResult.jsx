@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Shield, Lock, Eye, AlertTriangle, FileText, Sparkles, ArrowLeft, Clock } from 'lucide-react'
+import { Shield, Lock, Eye, FileText, Sparkles, ArrowLeft, Clock, TrendingUp, TrendingDown, Minus, RefreshCw } from 'lucide-react'
 import { RadialBarChart, RadialBar, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from 'recharts'
 import toast from 'react-hot-toast'
 import api from '../api'
+import { downloadScanPdf } from '../utils/downloadPdf'
 import '../components/shared.css'
 import './ScanResult.css'
 
@@ -76,6 +77,21 @@ function FindingCard({ f }) {
   )
 }
 
+function DeltaPill({ label, before, after, delta }) {
+  const color = delta > 0 ? '#22c55e' : delta < 0 ? '#ef4444' : '#94a3b8'
+  return (
+    <div style={{ background:'var(--bg-hover)', border:'1px solid var(--border-dim)', borderRadius:8, padding:'10px 14px' }}>
+      <div style={{ fontSize:11, color:'var(--text-muted)', textTransform:'uppercase', fontWeight:600 }}>{label}</div>
+      <div style={{ display:'flex', alignItems:'baseline', gap:8, marginTop:4 }}>
+        <span style={{ fontSize:13, color:'var(--text-sec)' }}>{before} → <b style={{ color:'var(--text-prim)' }}>{after}</b></span>
+        <span style={{ fontSize:13, fontWeight:700, color, marginLeft:'auto' }}>
+          {delta > 0 ? `+${delta}` : delta}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 export default function ScanResult() {
   const { id } = useParams()
   const [scan, setScan] = useState(null)
@@ -85,6 +101,7 @@ export default function ScanResult() {
   const [activeTab, setActiveTab] = useState('all')
 
   useEffect(() => {
+    setLoading(true)
     api.getScan(id)
       .then(r => setScan(r.data))
       .catch(() => toast.error('Failed to load scan'))
@@ -106,10 +123,10 @@ export default function ScanResult() {
   const handleReport = async () => {
     setReportLoading(true)
     try {
-      const r = await api.generateReport(id)
-      toast.success('PDF report generated: ' + r.data.report_path)
-    } catch (e) {
-      toast.error('Report generation failed')
+      const filename = await downloadScanPdf(id, scan?.domain || 'website')
+      toast.success(`Downloaded ${filename}`)
+    } catch {
+      toast.error('PDF report generation failed')
     } finally { setReportLoading(false) }
   }
 
@@ -127,9 +144,11 @@ export default function ScanResult() {
   findings.forEach(f => { sevDist[f.severity] = (sevDist[f.severity]||0)+1 })
   const barData = Object.entries(sevDist).filter(([,v])=>v>0).map(([k,v])=>({name:k,value:v}))
 
+  const comp = scan.previous_comparison
+
   return (
     <div>
-      <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:24 }}>
+      <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:24, flexWrap:'wrap' }}>
         <Link to="/scan" className="btn btn-outline" style={{ padding:'8px 14px' }}><ArrowLeft size={16} /></Link>
         <div>
           <h1 className="page-title"><Shield size={22} /> {scan.domain}</h1>
@@ -142,10 +161,45 @@ export default function ScanResult() {
             <Sparkles size={15} /> {aiLoading ? 'Loading AI…' : 'AI Explain'}
           </button>
           <button className="btn btn-primary" onClick={handleReport} disabled={reportLoading}>
-            <FileText size={15} /> {reportLoading ? 'Generating…' : 'PDF Report'}
+            <FileText size={15} /> {reportLoading ? 'Preparing PDF…' : 'Download PDF'}
           </button>
         </div>
       </div>
+
+      {/* Automatic Before vs After Comparison when same site was scanned previously */}
+      {comp && !comp.error && (
+        <div className="card" style={{ marginBottom: 20, borderColor: comp.quality_status === 'improved' ? 'rgba(34,197,94,.45)' : comp.quality_status === 'degraded' ? 'rgba(239,68,68,.45)' : 'var(--border)' }}>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, flexWrap:'wrap', marginBottom:12 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+              {comp.quality_status === 'improved' && <TrendingUp size={20} style={{ color:'#22c55e' }} />}
+              {comp.quality_status === 'degraded' && <TrendingDown size={20} style={{ color:'#ef4444' }} />}
+              {comp.quality_status === 'unchanged' && <Minus size={20} style={{ color:'#94a3b8' }} />}
+              <div>
+                <h3 className="card-title" style={{ margin:0 }}>Before vs After Quality Comparison</h3>
+                <p style={{ fontSize:13, color:'var(--text-sec)', marginTop:2 }}>{comp.quality_summary}</p>
+              </div>
+            </div>
+            <Link to={`/reassess?url=${encodeURIComponent(scan.url)}`} className="btn btn-outline" style={{ padding:'6px 12px', fontSize:12 }}>
+              <RefreshCw size={13} /> Full Comparison
+            </Link>
+          </div>
+
+          <div className="grid-3">
+            <DeltaPill label="Security Score" before={comp.old_scan.security_score} after={comp.new_scan.security_score} delta={comp.security_delta} />
+            <DeltaPill label="Privacy Score" before={comp.old_scan.privacy_score} after={comp.new_scan.privacy_score} delta={comp.privacy_delta} />
+            <DeltaPill label="Trust Score" before={comp.old_scan.trust_score} after={comp.new_scan.trust_score} delta={comp.trust_delta} />
+          </div>
+
+          <div style={{ display:'flex', gap:16, marginTop:12, fontSize:12, color:'var(--text-sec)', flexWrap:'wrap' }}>
+            <span style={{ color:'#22c55e' }}>Resolved Issues: <b>{comp.resolved_issues_count}</b></span>
+            <span style={{ color:'#ef4444' }}>New Issues: <b>{comp.new_issues_count}</b></span>
+            <span>Remaining Findings: <b>{(comp.remaining || []).length}</b></span>
+            <span style={{ marginLeft:'auto', color:'var(--text-muted)' }}>
+              Compared Scan #{comp.old_scan.id} vs Scan #{comp.new_scan.id}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Score Cards */}
       <div className="result-scores-wrap">
