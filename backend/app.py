@@ -1,70 +1,257 @@
 # Flask backend for ThreatGuard
-# handles all API requests from the React frontend
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-import sys
+# handles auth, website scanning, history, comparison, and PDF reports
+from functools import wraps
 import os
+import re
+import sys
+import time
+
+from flask import Flask, request, jsonify, g, send_file
+from flask_cors import CORS
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from sqlalchemy import or_
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # allow imports from threatguard folder
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'threatguard'))
 
 from database.db import init_db, get_session
-from database.models import Website, Scan, Finding, Report
+from database.models import User, Website, Scan, Finding, Report
 from modules.security_scanner import run_security_scan
 from modules.privacy_analyzer import run_privacy_scan
 from modules.scoring_engine import calculate_scores, get_severity_distribution, top_recommendations
 from modules.ai_explainer import is_ai_available, explain_all_findings
 from modules.report_generator import generate_pdf_report
 from modules.reassessment import get_scans_for_url, compare_scans
-from utils.validators import validate_url
-from utils.helpers import format_datetime, severity_color, score_color, score_label, get_domain
-
-import time
+from utils.validators import validate_url, sanitise_url
+from utils.helpers import severity_color, score_color, score_label, get_domain
 
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:3000", "http://localhost:5173"])
+CORS(
+    app,
+    origins=["http://localhost:3000", "http://localhost:5173"],
+    expose_headers=["Content-Disposition"],
+)
+
+SECRET_KEY = os.environ.get("SECRET_KEY", "threatguard-dev-secret-key-2026")
+_serializer = URLSafeTimedSerializer(SECRET_KEY)
+_TOKEN_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # create tables if they dont exist
 init_db()
 
 
-# ─── Health ──────────────────────────────────────────────────────────────────
+def _create_token(user_id: int) -> str:
+    return _serializer.dumps({"user_id": user_id}, salt="threatguard-auth")
+
+
+def _verify_token(token: str) -> int | None:
+    try:
+        data = _serializer.loads(token, salt="threatguard-auth", max_age=_TOKEN_MAX_AGE)
+        return data.get("user_id")
+    except (BadSignature, SignatureExpired):
+        return None
+
+
+def _serialize_dates(obj):
+    if isinstance(obj, dict):
+        return {k: _serialize_dates(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_serialize_dates(i) for i in obj]
+    if hasattr(obj, "isoformat"):
+        return obj.isoformat()
+    return obj
+
+
+def _user_dict(user: User) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+def require_auth(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        token = ""
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+        elif request.args.get("token"):
+            token = request.args.get("token", "").strip()
+
+        if not token:
+            return jsonify({"error": "Authentication required. Please log in."}), 401
+
+        user_id = _verify_token(token)
+        if not user_id:
+            return jsonify({"error": "Session expired or invalid. Please log in again."}), 401
+
+        db = get_session()
+        try:
+            user = db.query(User).filter_by(id=user_id).first()
+            if not user:
+                return jsonify({"error": "User account not found."}), 401
+            g.current_user = _user_dict(user)
+        finally:
+            db.close()
+
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _get_user_scan(db, scan_id: int, user_id: int) -> Scan | None:
+    return (
+        db.query(Scan)
+        .join(Website, Scan.website_id == Website.id)
+        .filter(Scan.id == scan_id, Website.user_id == user_id)
+        .first()
+    )
+
+
+def _get_previous_scan(db, website_id: int, current_scan: Scan) -> Scan | None:
+    return (
+        db.query(Scan)
+        .filter(
+            Scan.website_id == website_id,
+            Scan.scan_status == "completed",
+            Scan.id < current_scan.id,
+        )
+        .order_by(Scan.scan_date.desc(), Scan.id.desc())
+        .first()
+    )
+
+
+def _find_or_create_website(db, user_id: int, norm_url: str) -> Website:
+    variants = [norm_url, norm_url.rstrip("/"), norm_url.rstrip("/") + "/"]
+    website = (
+        db.query(Website)
+        .filter(Website.user_id == user_id, Website.website_url.in_(variants))
+        .first()
+    )
+    if not website:
+        website = Website(user_id=user_id, website_url=norm_url)
+        db.add(website)
+        db.commit()
+        db.refresh(website)
+    elif website.website_url != norm_url:
+        website.website_url = norm_url
+        db.commit()
+    return website
+
+
+# Health
 @app.route("/api/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok", "version": "1.0.0"})
 
 
-# ─── Scan Website ─────────────────────────────────────────────────────────────
+# Auth routes
+@app.route("/api/auth/register", methods=["POST"])
+def register():
+    data = request.get_json(force=True) or {}
+    username = (data.get("username") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+
+    if len(username) < 3:
+        return jsonify({"error": "Username must be at least 3 characters"}), 400
+    if not _EMAIL_RE.match(email):
+        return jsonify({"error": "Enter a valid email address"}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters"}), 400
+
+    db = get_session()
+    try:
+        existing = db.query(User).filter(
+            or_(User.username == username, User.email == email)
+        ).first()
+        if existing:
+            if existing.username == username:
+                return jsonify({"error": "Username is already taken"}), 409
+            return jsonify({"error": "Email is already registered"}), 409
+
+        user = User(
+            username=username,
+            email=email,
+            password_hash=generate_password_hash(password),
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        token = _create_token(user.id)
+        return jsonify({"token": token, "user": _user_dict(user)}), 201
+    finally:
+        db.close()
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def login():
+    data = request.get_json(force=True) or {}
+    identifier = (data.get("identifier") or data.get("username") or data.get("email") or "").strip()
+    password = data.get("password") or ""
+
+    if not identifier or not password:
+        return jsonify({"error": "Username/email and password are required"}), 400
+
+    db = get_session()
+    try:
+        user = db.query(User).filter(
+            or_(User.username == identifier, User.email == identifier.lower())
+        ).first()
+        if not user or not check_password_hash(user.password_hash, password):
+            return jsonify({"error": "Invalid username/email or password"}), 401
+
+        token = _create_token(user.id)
+        return jsonify({"token": token, "user": _user_dict(user)})
+    finally:
+        db.close()
+
+
+@app.route("/api/auth/me", methods=["GET"])
+@require_auth
+def me():
+    return jsonify({"user": g.current_user})
+
+
+# Scan Website (user-scoped, auto-compares if same site scanned before)
 @app.route("/api/scan", methods=["POST"])
+@require_auth
 def scan():
-    data = request.get_json(force=True)
-    url = (data or {}).get("url", "").strip()
-    if not url:
+    data = request.get_json(force=True) or {}
+    raw_url = data.get("url", "").strip()
+    if not raw_url:
         return jsonify({"error": "URL is required"}), 400
 
-    valid, result = validate_url(url)
+    valid, result = validate_url(raw_url)
     if not valid:
         return jsonify({"error": result}), 422
 
     url = result
+    norm_url = sanitise_url(url)
+    user_id = g.current_user["id"]
+
     db = get_session()
     try:
-        # Upsert website
-        website = db.query(Website).filter_by(website_url=url).first()
-        if not website:
-            website = Website(website_url=url)
-            db.add(website)
-            db.commit()
-            db.refresh(website)
+        website = _find_or_create_website(db, user_id, norm_url)
 
-        # Create scan record
+        prev_scan = (
+            db.query(Scan)
+            .filter(Scan.website_id == website.id, Scan.scan_status == "completed")
+            .order_by(Scan.scan_date.desc(), Scan.id.desc())
+            .first()
+        )
+
         scan_obj = Scan(website_id=website.id, scan_status="running")
         db.add(scan_obj)
         db.commit()
         db.refresh(scan_obj)
 
         start = time.time()
-        # Run scans
         sec_findings = run_security_scan(url)
         priv_findings = run_privacy_scan(url)
         all_findings = sec_findings + priv_findings
@@ -72,7 +259,6 @@ def scan():
         scores = calculate_scores(all_findings)
         duration = time.time() - start
 
-        # Update scan record
         scan_obj.security_score = scores["security_score"]
         scan_obj.privacy_score = scores["privacy_score"]
         scan_obj.trust_score = scores["trust_score"]
@@ -80,9 +266,8 @@ def scan():
         scan_obj.scan_duration = round(duration, 2)
         scan_obj.total_findings = len(all_findings)
 
-        # Persist findings
         for f in all_findings:
-            finding = Finding(
+            db.add(Finding(
                 scan_id=scan_obj.id,
                 finding_name=f.get("finding_name", ""),
                 category=f.get("category", ""),
@@ -91,15 +276,21 @@ def scan():
                 evidence=f.get("evidence", ""),
                 impact=f.get("impact", ""),
                 recommendation=f.get("recommendation", ""),
-            )
-            db.add(finding)
+            ))
 
         db.commit()
+        db.refresh(scan_obj)
+
+        comparison = None
+        if prev_scan:
+            comparison = _serialize_dates(
+                compare_scans(prev_scan.id, scan_obj.id, user_id=user_id)
+            )
 
         return jsonify({
             "scan_id": scan_obj.id,
-            "url": url,
-            "domain": get_domain(url),
+            "url": norm_url,
+            "domain": get_domain(norm_url),
             "security_score": round(scores["security_score"], 1),
             "privacy_score": round(scores["privacy_score"], 1),
             "trust_score": round(scores["trust_score"], 1),
@@ -109,9 +300,10 @@ def scan():
             "findings": all_findings,
             "severity_distribution": get_severity_distribution(all_findings),
             "top_recommendations": top_recommendations(all_findings),
+            "previous_comparison": comparison,
         })
     except Exception as e:
-        if 'scan_obj' in locals():
+        if "scan_obj" in locals():
             scan_obj.scan_status = "failed"
             db.commit()
         return jsonify({"error": str(e)}), 500
@@ -119,12 +311,14 @@ def scan():
         db.close()
 
 
-# ─── Get Scan Result ──────────────────────────────────────────────────────────
+# Get Scan Result
 @app.route("/api/scans/<int:scan_id>", methods=["GET"])
+@require_auth
 def get_scan(scan_id):
+    user_id = g.current_user["id"]
     db = get_session()
     try:
-        scan_obj = db.query(Scan).filter_by(id=scan_id).first()
+        scan_obj = _get_user_scan(db, scan_id, user_id)
         if not scan_obj:
             return jsonify({"error": "Scan not found"}), 404
 
@@ -146,6 +340,13 @@ def get_scan(scan_id):
         ]
 
         website = scan_obj.website
+        prev_scan = _get_previous_scan(db, scan_obj.website_id, scan_obj) if scan_obj.scan_status == "completed" else None
+        prev_comp = None
+        if prev_scan:
+            prev_comp = _serialize_dates(
+                compare_scans(prev_scan.id, scan_obj.id, user_id=user_id)
+            )
+
         return jsonify({
             "scan_id": scan_obj.id,
             "url": website.website_url if website else "",
@@ -158,20 +359,24 @@ def get_scan(scan_id):
             "scan_date": scan_obj.scan_date.isoformat() if scan_obj.scan_date else None,
             "scan_status": scan_obj.scan_status,
             "findings": findings_list,
+            "previous_comparison": prev_comp,
         })
     finally:
         db.close()
 
 
-# ─── Recent Scans ─────────────────────────────────────────────────────────────
+# Recent Scans for logged-in user
 @app.route("/api/scans", methods=["GET"])
+@require_auth
 def list_scans():
+    user_id = g.current_user["id"]
     db = get_session()
     try:
         scans = (
             db.query(Scan)
-            .filter_by(scan_status="completed")
-            .order_by(Scan.scan_date.desc())
+            .join(Website, Scan.website_id == Website.id)
+            .filter(Website.user_id == user_id, Scan.scan_status == "completed")
+            .order_by(Scan.scan_date.desc(), Scan.id.desc())
             .limit(50)
             .all()
         )
@@ -195,24 +400,30 @@ def list_scans():
         db.close()
 
 
-# ─── Dashboard Stats ──────────────────────────────────────────────────────────
+# Dashboard Stats for logged-in user
 @app.route("/api/dashboard", methods=["GET"])
+@require_auth
 def dashboard():
+    user_id = g.current_user["id"]
     db = get_session()
     try:
-        total_scans = db.query(Scan).filter_by(scan_status="completed").count()
-        total_sites = db.query(Website).count()
-        total_findings = db.query(Finding).count()
-
-        last_scan = (
+        completed = (
             db.query(Scan)
-            .filter_by(scan_status="completed")
-            .order_by(Scan.scan_date.desc())
-            .first()
+            .join(Website, Scan.website_id == Website.id)
+            .filter(Website.user_id == user_id, Scan.scan_status == "completed")
+            .order_by(Scan.scan_date.desc(), Scan.id.desc())
+            .all()
         )
+        total_scans = len(completed)
+        total_sites = db.query(Website).filter(Website.user_id == user_id).count()
 
-        # Severity distribution across all findings
-        all_findings = db.query(Finding).all()
+        scan_ids = [s.id for s in completed]
+        all_findings = (
+            db.query(Finding).filter(Finding.scan_id.in_(scan_ids)).all()
+            if scan_ids else []
+        )
+        total_findings = len(all_findings)
+
         sev_dist = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Informational": 0}
         for f in all_findings:
             sev_dist[f.severity] = sev_dist.get(f.severity, 0) + 1
@@ -220,12 +431,12 @@ def dashboard():
         avg_security = 0.0
         avg_privacy = 0.0
         avg_trust = 0.0
-        completed = db.query(Scan).filter_by(scan_status="completed").all()
         if completed:
             avg_security = sum(s.security_score for s in completed) / len(completed)
             avg_privacy = sum(s.privacy_score for s in completed) / len(completed)
             avg_trust = sum(s.trust_score for s in completed) / len(completed)
 
+        last_scan = completed[0] if completed else None
         return jsonify({
             "total_scans": total_scans,
             "total_sites": total_sites,
@@ -236,20 +447,26 @@ def dashboard():
             "severity_distribution": sev_dist,
             "last_scan": {
                 "scan_id": last_scan.id,
-                "url": last_scan.website.website_url if last_scan and last_scan.website else "",
-                "scan_date": last_scan.scan_date.isoformat() if last_scan and last_scan.scan_date else None,
-                "trust_score": round(last_scan.trust_score, 1) if last_scan else 0,
+                "url": last_scan.website.website_url if last_scan.website else "",
+                "scan_date": last_scan.scan_date.isoformat() if last_scan.scan_date else None,
+                "trust_score": round(last_scan.trust_score, 1),
             } if last_scan else None,
         })
     finally:
         db.close()
 
 
-# ─── Findings for Scan ────────────────────────────────────────────────────────
+# Findings for Scan
 @app.route("/api/scans/<int:scan_id>/findings", methods=["GET"])
+@require_auth
 def get_findings(scan_id):
+    user_id = g.current_user["id"]
     db = get_session()
     try:
+        scan_obj = _get_user_scan(db, scan_id, user_id)
+        if not scan_obj:
+            return jsonify({"error": "Scan not found"}), 404
+
         category = request.args.get("category")
         query = db.query(Finding).filter_by(scan_id=scan_id)
         if category:
@@ -274,14 +491,20 @@ def get_findings(scan_id):
         db.close()
 
 
-# ─── AI Explain ───────────────────────────────────────────────────────────────
+# AI Explain
 @app.route("/api/scans/<int:scan_id>/explain", methods=["POST"])
+@require_auth
 def ai_explain(scan_id):
     if not is_ai_available():
         return jsonify({"error": "AI explanations unavailable (no GROQ_API_KEY set)"}), 503
 
+    user_id = g.current_user["id"]
     db = get_session()
     try:
+        scan_obj = _get_user_scan(db, scan_id, user_id)
+        if not scan_obj:
+            return jsonify({"error": "Scan not found"}), 404
+
         findings = db.query(Finding).filter_by(scan_id=scan_id).all()
         if not findings:
             return jsonify({"error": "No findings for this scan"}), 404
@@ -299,7 +522,6 @@ def ai_explain(scan_id):
         ]
 
         explained = explain_all_findings(findings_dicts)
-        # Update DB
         for f, ex in zip(findings, explained):
             f.ai_explanation = ex.get("ai_explanation", "")
         db.commit()
@@ -309,18 +531,49 @@ def ai_explain(scan_id):
         db.close()
 
 
-# ─── Reassessment ─────────────────────────────────────────────────────────────
+# Reassessment & Before/After Comparison
+@app.route("/api/reassess/websites", methods=["GET"])
+@require_auth
+def reassess_websites():
+    user_id = g.current_user["id"]
+    db = get_session()
+    try:
+        websites = db.query(Website).filter(Website.user_id == user_id).all()
+        items = []
+        for w in websites:
+            scans = (
+                db.query(Scan)
+                .filter(Scan.website_id == w.id, Scan.scan_status == "completed")
+                .order_by(Scan.scan_date.desc(), Scan.id.desc())
+                .all()
+            )
+            if scans:
+                items.append({
+                    "website_id": w.id,
+                    "url": w.website_url,
+                    "domain": get_domain(w.website_url),
+                    "scan_count": len(scans),
+                    "last_scan": scans[0].scan_date.isoformat() if scans[0].scan_date else None,
+                    "last_trust_score": round(scans[0].trust_score, 1),
+                })
+        items.sort(key=lambda x: x["scan_count"], reverse=True)
+        return jsonify(items)
+    finally:
+        db.close()
+
+
 @app.route("/api/reassess", methods=["POST"])
+@require_auth
 def reassess():
-    data = request.get_json(force=True)
-    url = (data or {}).get("url", "").strip()
-    scan_id_1 = (data or {}).get("scan_id_1")
-    scan_id_2 = (data or {}).get("scan_id_2")
+    data = request.get_json(force=True) or {}
+    url = data.get("url", "").strip()
+    scan_id_1 = data.get("scan_id_1")
+    scan_id_2 = data.get("scan_id_2")
+    user_id = g.current_user["id"]
 
     try:
         if url:
-            scans_raw = get_scans_for_url(url)
-            # Serialize datetime objects
+            scans_raw = get_scans_for_url(url, user_id=user_id)
             scans = []
             for s in scans_raw:
                 sd = dict(s)
@@ -330,102 +583,168 @@ def reassess():
                 scans.append(sd)
             return jsonify({"scans": scans})
         elif scan_id_1 and scan_id_2:
-            result = compare_scans(scan_id_1, scan_id_2)
-            # Serialize any datetime in result
-            def clean(obj):
-                if isinstance(obj, dict):
-                    return {k: clean(v) for k, v in obj.items()}
-                if isinstance(obj, list):
-                    return [clean(i) for i in obj]
-                if hasattr(obj, "isoformat"):
-                    return obj.isoformat()
-                return obj
-            return jsonify(clean(result))
+            result = compare_scans(int(scan_id_1), int(scan_id_2), user_id=user_id)
+            if result.get("error"):
+                return jsonify(result), 404
+            return jsonify(_serialize_dates(result))
         else:
             return jsonify({"error": "Provide url or both scan_id_1 and scan_id_2"}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 
-# ─── Report Generation ────────────────────────────────────────────────────────
+# PDF Report Generation & Download
+def _build_scan_pdf(db, scan_obj: Scan, user: dict) -> str:
+    findings = db.query(Finding).filter_by(scan_id=scan_obj.id).all()
+    findings_dicts = [
+        {
+            "finding_name": f.finding_name,
+            "category": f.category,
+            "severity": f.severity,
+            "confidence": f.confidence,
+            "evidence": f.evidence,
+            "impact": f.impact,
+            "recommendation": f.recommendation,
+            "ai_explanation": f.ai_explanation or "",
+        }
+        for f in findings
+    ]
+
+    website = scan_obj.website
+    url = website.website_url if website else ""
+
+    prev_scan = _get_previous_scan(db, scan_obj.website_id, scan_obj)
+    comp = None
+    if prev_scan:
+        comp = compare_scans(prev_scan.id, scan_obj.id, user_id=user["id"])
+
+    return generate_pdf_report(
+        url=url,
+        scan_id=scan_obj.id,
+        scan_date=scan_obj.scan_date,
+        security_score=scan_obj.security_score,
+        privacy_score=scan_obj.privacy_score,
+        trust_score=scan_obj.trust_score,
+        findings=findings_dicts,
+        username=user["username"],
+        user_email=user["email"],
+        scan_duration=scan_obj.scan_duration,
+        comparison=comp,
+    )
+
+
 @app.route("/api/scans/<int:scan_id>/report", methods=["POST"])
+@require_auth
 def generate_report(scan_id):
+    user = g.current_user
     db = get_session()
     try:
-        scan_obj = db.query(Scan).filter_by(id=scan_id).first()
+        scan_obj = _get_user_scan(db, scan_id, user["id"])
         if not scan_obj:
             return jsonify({"error": "Scan not found"}), 404
 
-        findings = db.query(Finding).filter_by(scan_id=scan_id).all()
-        findings_dicts = [
-            {
-                "finding_name": f.finding_name,
-                "category": f.category,
-                "severity": f.severity,
-                "confidence": f.confidence,
-                "evidence": f.evidence,
-                "impact": f.impact,
-                "recommendation": f.recommendation,
-                "ai_explanation": f.ai_explanation or "",
-            }
-            for f in findings
-        ]
-
-        scores = {
-            "security_score": scan_obj.security_score,
-            "privacy_score": scan_obj.privacy_score,
-            "trust_score": scan_obj.trust_score,
-        }
-
-        website = scan_obj.website
-        url = website.website_url if website else ""
-        path = generate_pdf_report(url, scores, findings_dicts, scan_id)
-
-        # Save report record
+        path = _build_scan_pdf(db, scan_obj, user)
         report = Report(scan_id=scan_id, report_path=path)
         db.add(report)
         db.commit()
+        db.refresh(report)
 
-        return jsonify({"report_path": path, "message": "Report generated successfully"})
+        return jsonify({
+            "report_id": report.id,
+            "filename": os.path.basename(path),
+            "report_path": path,
+            "download_url": f"/api/scans/{scan_id}/report/download",
+            "message": "Report generated successfully",
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     finally:
         db.close()
 
 
-# ─── History ──────────────────────────────────────────────────────────────────
-@app.route("/api/history", methods=["GET"])
-def history():
+@app.route("/api/scans/<int:scan_id>/report/download", methods=["GET"])
+@require_auth
+def download_report(scan_id):
+    user = g.current_user
     db = get_session()
     try:
-        websites = db.query(Website).all()
+        scan_obj = _get_user_scan(db, scan_id, user["id"])
+        if not scan_obj:
+            return jsonify({"error": "Scan not found"}), 404
+
+        path = _build_scan_pdf(db, scan_obj, user)
+        report = Report(scan_id=scan_id, report_path=path)
+        db.add(report)
+        db.commit()
+
+        return send_file(
+            path,
+            as_attachment=True,
+            download_name=os.path.basename(path),
+            mimetype="application/pdf",
+        )
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    finally:
+        db.close()
+
+
+# History (per user, per website, with before/after trend)
+@app.route("/api/history", methods=["GET"])
+@require_auth
+def history():
+    user_id = g.current_user["id"]
+    db = get_session()
+    try:
+        websites = db.query(Website).filter(Website.user_id == user_id).all()
         result = []
         for w in websites:
             scans = (
                 db.query(Scan)
                 .filter_by(website_id=w.id, scan_status="completed")
-                .order_by(Scan.scan_date.desc())
+                .order_by(Scan.scan_date.desc(), Scan.id.desc())
                 .all()
             )
-            if scans:
-                result.append({
-                    "url": w.website_url,
-                    "domain": get_domain(w.website_url),
-                    "scan_count": len(scans),
-                    "last_scan": scans[0].scan_date.isoformat() if scans[0].scan_date else None,
-                    "last_trust_score": round(scans[0].trust_score, 1),
-                    "scans": [
-                        {
-                            "scan_id": s.id,
-                            "scan_date": s.scan_date.isoformat() if s.scan_date else None,
-                            "security_score": round(s.security_score, 1),
-                            "privacy_score": round(s.privacy_score, 1),
-                            "trust_score": round(s.trust_score, 1),
-                            "total_findings": s.total_findings,
-                        }
-                        for s in scans
-                    ],
-                })
+            if not scans:
+                continue
+
+            latest = scans[0]
+            previous = scans[1] if len(scans) >= 2 else None
+            trust_delta = round(latest.trust_score - previous.trust_score, 1) if previous else None
+
+            if trust_delta is None:
+                trend = "single"
+            elif trust_delta > 0:
+                trend = "improved"
+            elif trust_delta < 0:
+                trend = "degraded"
+            else:
+                trend = "unchanged"
+
+            result.append({
+                "website_id": w.id,
+                "url": w.website_url,
+                "domain": get_domain(w.website_url),
+                "scan_count": len(scans),
+                "last_scan": latest.scan_date.isoformat() if latest.scan_date else None,
+                "last_trust_score": round(latest.trust_score, 1),
+                "previous_trust_score": round(previous.trust_score, 1) if previous else None,
+                "trust_delta": trust_delta,
+                "quality_trend": trend,
+                "scans": [
+                    {
+                        "scan_id": s.id,
+                        "scan_date": s.scan_date.isoformat() if s.scan_date else None,
+                        "security_score": round(s.security_score, 1),
+                        "privacy_score": round(s.privacy_score, 1),
+                        "trust_score": round(s.trust_score, 1),
+                        "total_findings": s.total_findings,
+                        "score_label": score_label(s.trust_score),
+                    }
+                    for s in scans
+                ],
+            })
+        result.sort(key=lambda x: x["last_scan"] or "", reverse=True)
         return jsonify(result)
     finally:
         db.close()
