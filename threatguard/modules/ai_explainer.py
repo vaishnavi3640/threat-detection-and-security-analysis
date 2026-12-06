@@ -5,7 +5,7 @@ Uses the Groq API to generate plain-language explanations for findings
 that have already been detected and classified by deterministic rules.
 
 IMPORTANT SAFETY CONSTRAINTS
-─────────────────────────────
+--------------------
 • The AI explains findings only. It does NOT:
   - Discover new vulnerabilities
   - Change severity or confidence levels
@@ -25,7 +25,7 @@ try:
 except ImportError:
     _GROQ_AVAILABLE = False
 
-# ── Supported Groq models (in preference order) ───────────────────────────────
+# Supported Groq models (in preference order)
 _PREFERRED_MODELS = [
     "llama3-8b-8192",
     "llama3-70b-8192",

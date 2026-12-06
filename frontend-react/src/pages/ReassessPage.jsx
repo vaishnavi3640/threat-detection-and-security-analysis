@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { RefreshCw, ArrowRight, TrendingUp, TrendingDown, Minus } from 'lucide-react'
+import { RefreshCw, ArrowRight, TrendingUp, TrendingDown, Minus, CheckCircle, AlertCircle, AlertTriangle } from 'lucide-react'
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts'
 import toast from 'react-hot-toast'
 import api from '../api'
@@ -274,12 +274,12 @@ export default function ReassessPage() {
           {/* Resolved / New / Remaining Findings */}
           <div className="grid-3">
             {[
-              { label:'✅ Resolved', items: result.resolved || [] },
-              { label:'🆕 New Findings', items: result.new_findings || [] },
-              { label:'⚠️ Remaining', items: result.remaining || [] },
+              { label:'Resolved', icon: <CheckCircle size={15} style={{ color:'#22c55e' }} />, items: result.resolved || [] },
+              { label:'New Findings', icon: <AlertCircle size={15} style={{ color:'#ef4444' }} />, items: result.new_findings || [] },
+              { label:'Remaining', icon: <AlertTriangle size={15} style={{ color:'#f97316' }} />, items: result.remaining || [] },
             ].map(col => (
               <div key={col.label} className="card">
-                <h3 className="card-title">{col.label} ({col.items.length})</h3>
+                <h3 className="card-title" style={{ display:'flex', alignItems:'center', gap:6 }}>{col.icon} {col.label} ({col.items.length})</h3>
                 {col.items.length === 0
                   ? <p style={{ color:'var(--text-muted)', fontSize:13 }}>None</p>
                   : col.items.map((f,i) => (

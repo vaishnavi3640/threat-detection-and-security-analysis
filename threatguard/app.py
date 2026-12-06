@@ -7,7 +7,7 @@ import sys
 import time
 from datetime import datetime
 
-# ── Path setup so imports work from project root ───────────────────────────────
+# Path setup so imports work from project root
 sys.path.insert(0, os.path.dirname(__file__))
 
 # Load .env if present
@@ -19,7 +19,7 @@ except ImportError:
 
 import streamlit as st
 
-# ── Page config (must be first Streamlit call) ─────────────────────────────────
+# Page config (must be first Streamlit call)
 st.set_page_config(
     page_title="THREATGUARD – Security Analysis",
     page_icon="🛡️",
@@ -27,7 +27,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ── Internal imports ───────────────────────────────────────────────────────────
+# Internal imports
 from database.db import init_db, get_session
 from database.models import Website, Scan, Finding, Report
 from modules.security_scanner import run_security_scan
@@ -46,18 +46,16 @@ import plotly.graph_objects as go
 import plotly.express as px
 import pandas as pd
 
-# ── Initialise DB ──────────────────────────────────────────────────────────────
+# Initialise DB
 init_db()
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # CSS STYLES
-# ═══════════════════════════════════════════════════════════════════════════════
 def inject_css():
     st.markdown("""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
-    /* ── Global ── */
+    /* Global */
     html, body, [class*="css"] {
         font-family: 'Inter', sans-serif;
     }
@@ -66,7 +64,7 @@ def inject_css():
         color: #E2E8F0;
     }
 
-    /* ── Sidebar ── */
+    /* Sidebar */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0D1B2A 0%, #0A1628 100%);
         border-right: 1px solid #1E3A5F;
@@ -77,7 +75,7 @@ def inject_css():
         color: #1E90FF;
     }
 
-    /* ── Metric cards ── */
+    /* Metric cards */
     [data-testid="metric-container"] {
         background: linear-gradient(135deg, #0D1B2A, #132236);
         border: 1px solid #1E3A5F;
@@ -94,7 +92,7 @@ def inject_css():
         font-size: 0.85rem;
     }
 
-    /* ── Cards ── */
+    /* Cards */
     .tg-card {
         background: linear-gradient(135deg, #0D1B2A, #132236);
         border: 1px solid #1E3A5F;
@@ -109,7 +107,7 @@ def inject_css():
         font-weight: 600;
     }
 
-    /* ── Score circles ── */
+    /* Score circles */
     .score-circle {
         display: flex;
         flex-direction: column;
@@ -130,7 +128,7 @@ def inject_css():
         margin-top: 8px;
     }
 
-    /* ── Severity badges ── */
+    /* Severity badges */
     .badge {
         display: inline-block;
         padding: 2px 10px;
@@ -144,7 +142,7 @@ def inject_css():
     .badge-low      { background: #1E90FF; color: white; }
     .badge-info     { background: #90EE90; color: #1a1a1a; }
 
-    /* ── Page title ── */
+    /* Page title */
     .page-title {
         font-size: 1.8rem;
         font-weight: 700;
@@ -157,7 +155,7 @@ def inject_css():
         margin-bottom: 24px;
     }
 
-    /* ── Finding rows ── */
+    /* Finding rows */
     .finding-row {
         background: #0D1B2A;
         border: 1px solid #1E3A5F;
@@ -187,7 +185,7 @@ def inject_css():
         margin-top: 4px;
     }
 
-    /* ── Info box ── */
+    /* Info box */
     .info-box {
         background: rgba(30, 144, 255, 0.08);
         border-left: 3px solid #1E90FF;
@@ -198,7 +196,7 @@ def inject_css():
         color: #A0AEC0;
     }
 
-    /* ── Warning box ── */
+    /* Warning box */
     .warn-box {
         background: rgba(255, 140, 0, 0.08);
         border-left: 3px solid #FF8C00;
@@ -209,7 +207,7 @@ def inject_css():
         color: #A0AEC0;
     }
 
-    /* ── Success box ── */
+    /* Success box */
     .success-box {
         background: rgba(0, 200, 81, 0.08);
         border-left: 3px solid #00C851;
@@ -220,7 +218,7 @@ def inject_css():
         color: #A0AEC0;
     }
 
-    /* ── Button overrides ── */
+    /* Button overrides */
     .stButton > button {
         background: linear-gradient(135deg, #1E90FF, #0066CC);
         color: white;
@@ -236,7 +234,7 @@ def inject_css():
         box-shadow: 0 4px 15px rgba(30, 144, 255, 0.3);
     }
 
-    /* ── Input fields ── */
+    /* Input fields */
     .stTextInput > div > div > input {
         background: #0D1B2A;
         border: 1px solid #1E3A5F;
@@ -248,7 +246,7 @@ def inject_css():
         box-shadow: 0 0 0 3px rgba(30, 144, 255, 0.15);
     }
 
-    /* ── Tabs ── */
+    /* Tabs */
     [data-testid="stTabs"] [role="tab"] {
         color: #64748B;
         font-weight: 500;
@@ -258,7 +256,7 @@ def inject_css():
         border-bottom: 2px solid #1E90FF;
     }
 
-    /* ── Expander ── */
+    /* Expander */
     .streamlit-expanderHeader {
         background: #0D1B2A;
         border: 1px solid #1E3A5F;
@@ -266,18 +264,18 @@ def inject_css():
         color: #E2E8F0;
     }
 
-    /* ── Divider ── */
+    /* Divider */
     hr {
         border-color: #1E3A5F;
         margin: 16px 0;
     }
 
-    /* ── Hide default header ── */
+    /* Hide default header */
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
     header {visibility: hidden;}
 
-    /* ── Scrollbar ── */
+    /* Scrollbar */
     ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-track { background: #0A1628; }
     ::-webkit-scrollbar-thumb { background: #1E3A5F; border-radius: 3px; }
@@ -286,9 +284,7 @@ def inject_css():
     """, unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # SIDEBAR NAVIGATION
-# ═══════════════════════════════════════════════════════════════════════════════
 def render_sidebar():
     with st.sidebar:
         st.markdown("""
@@ -346,9 +342,7 @@ def render_sidebar():
             """, unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # HELPER: SCORE GAUGE CHART
-# ═══════════════════════════════════════════════════════════════════════════════
 def score_gauge(value: float, title: str) -> go.Figure:
     color = score_color(value)
     fig = go.Figure(go.Indicator(
@@ -424,9 +418,7 @@ def badge_html(severity: str) -> str:
     return f'<span class="badge {cls}">{severity}</span>'
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # DB HELPERS
-# ═══════════════════════════════════════════════════════════════════════════════
 def save_scan_to_db(url: str, findings: list[dict], scores: dict) -> int:
     db = get_session()
     try:
@@ -540,9 +532,7 @@ def get_all_stats() -> dict:
         db.close()
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: DASHBOARD
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_dashboard():
     st.markdown('<div class="page-title">🏠 Dashboard</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Security posture overview across all scanned websites</div>', unsafe_allow_html=True)
@@ -550,7 +540,7 @@ def page_dashboard():
     stats = get_all_stats()
     recent = get_recent_scans(10)
 
-    # ── Top metrics ────────────────────────────────────────────────────────────
+    # Top metrics
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("🌐 Sites Scanned", stats["total_sites"])
     c2.metric("🔍 Total Scans", stats["total_scans"])
@@ -568,7 +558,7 @@ def page_dashboard():
         """, unsafe_allow_html=True)
         return
 
-    # ── Score gauges for most recent scan ─────────────────────────────────────
+    # Score gauges for most recent scan
     last = recent[0]
     st.markdown(f"### Most Recent Scan: `{last['url']}`")
     st.markdown(f"<div style='color:#4A5568; font-size:0.82rem; margin-bottom:16px;'>{format_datetime(last['date'])}</div>", unsafe_allow_html=True)
@@ -583,7 +573,7 @@ def page_dashboard():
 
     st.markdown("---")
 
-    # ── Recent scans table + severity chart ───────────────────────────────────
+    # Recent scans table + severity chart
     col_left, col_right = st.columns([3, 2])
 
     with col_left:
@@ -619,7 +609,7 @@ def page_dashboard():
         else:
             st.info("No findings data yet.")
 
-    # ── Top recommendations ────────────────────────────────────────────────────
+    # Top recommendations
     st.markdown("---")
     st.markdown("### 🎯 Top Security Recommendations")
 
@@ -639,9 +629,7 @@ def page_dashboard():
         st.markdown('<div class="info-box">Run a scan to see personalised recommendations.</div>', unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: SCAN WEBSITE
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_scan():
     st.markdown('<div class="page-title">🔍 Scan Website</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Run a passive security and privacy assessment on a website you are authorised to test.</div>', unsafe_allow_html=True)
@@ -754,9 +742,7 @@ def page_scan():
         """, unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: SECURITY ANALYSIS
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_security():
     st.markdown('<div class="page-title">🔒 Security Analysis</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Detailed passive security findings from the most recent scan.</div>', unsafe_allow_html=True)
@@ -846,9 +832,7 @@ def _render_finding_card(f: dict, show_ai_button: bool = False, finding_idx: int
             st.markdown(f.get("ai_explanation", ""))
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: PRIVACY ANALYSIS
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_privacy():
     st.markdown('<div class="page-title">🔏 Privacy Analysis</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Third-party tracking detection, cookie analysis and privacy policy assessment.</div>', unsafe_allow_html=True)
@@ -918,9 +902,7 @@ def page_privacy():
                 _render_finding_card(f)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: WEAKNESSES
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_weaknesses():
     st.markdown('<div class="page-title">⚠️ Weaknesses</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">All detected findings from the most recent scan with filtering and details.</div>', unsafe_allow_html=True)
@@ -994,9 +976,7 @@ def page_weaknesses():
         _render_finding_card(f)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: AI EXPLANATION
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_ai():
     st.markdown('<div class="page-title">🤖 AI Explanation</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Plain-language explanations of detected findings powered by Groq AI.</div>', unsafe_allow_html=True)
@@ -1082,9 +1062,7 @@ def page_ai():
                     st.markdown(exp)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: REPORTS
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_reports():
     st.markdown('<div class="page-title">📄 Reports</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Download PDF security assessment reports for completed scans.</div>', unsafe_allow_html=True)
@@ -1196,9 +1174,7 @@ def page_reports():
         db.close()
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # PAGE: REASSESSMENT
-# ═══════════════════════════════════════════════════════════════════════════════
 def page_reassessment():
     st.markdown('<div class="page-title">🔄 Reassessment</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-subtitle">Compare two scans to track security improvements over time.</div>', unsafe_allow_html=True)
@@ -1360,9 +1336,7 @@ def page_reassessment():
                 st.markdown(f'<div class="warn-box">📉 Scores changed: Security {sec_delta:.1f}, Privacy {priv_delta:.1f}, Trust {trust_delta:.1f}</div>', unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # MAIN APP ROUTER
-# ═══════════════════════════════════════════════════════════════════════════════
 def main():
     inject_css()
     render_sidebar()

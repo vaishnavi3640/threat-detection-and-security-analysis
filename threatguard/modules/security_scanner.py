@@ -51,7 +51,7 @@ def run_security_scan(url: str) -> list[dict]:
     hostname = parsed.hostname or ""
     is_https = parsed.scheme == "https"
 
-    # ── Fetch the page ────────────────────────────────────────────────────────
+    # Fetch the page
     try:
         response = safe_get(
             url,
@@ -93,7 +93,7 @@ def run_security_scan(url: str) -> list[dict]:
         })
         return findings
 
-    # ── 1. HTTPS availability ─────────────────────────────────────────────────
+    # 1. HTTPS availability
     if not is_https:
         findings.append(_make_finding(
             "no_https",
@@ -101,7 +101,7 @@ def run_security_scan(url: str) -> list[dict]:
             f"The URL uses HTTP (not HTTPS): {url}",
         ))
 
-    # ── 2. HTTP → HTTPS redirect ──────────────────────────────────────────────
+    # 2. HTTP → HTTPS redirect
     if is_https:
         http_url = url.replace("https://", "http://", 1)
         try:
@@ -126,12 +126,12 @@ def run_security_scan(url: str) -> list[dict]:
         except Exception:
             pass  # If we can't connect on HTTP, skip this check
 
-    # ── 3. TLS certificate check ──────────────────────────────────────────────
+    # 3. TLS certificate check
     if is_https and hostname:
         cert_findings = _check_tls_certificate(hostname, parsed.port or 443)
         findings.extend(cert_findings)
 
-    # ── 4. HTTP Security Headers ──────────────────────────────────────────────
+    # 4. HTTP Security Headers
     hdr = {k.lower(): v for k, v in headers.items()}
 
     if "strict-transport-security" not in hdr:
@@ -205,7 +205,7 @@ def run_security_scan(url: str) -> list[dict]:
             "Permissions-Policy header not present in response.",
         ))
 
-    # ── 5. Cookie flags ───────────────────────────────────────────────────────
+    # 5. Cookie flags
     cookie_findings = _check_cookies(response)
     findings.extend(cookie_findings)
 

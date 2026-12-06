@@ -6,24 +6,30 @@ A web app that scans websites for security vulnerabilities and privacy issues. B
 
 ```
 ├── backend/              # Flask API server
-│   ├── app.py            # API routes
+│   ├── app.py            # API routes and auth
 │   ├── run.py            # start the server
+│   ├── Dockerfile
 │   └── requirements.txt  # python dependencies
 │
 ├── frontend-react/       # React app (Vite)
-│   ├── src/pages/        # all the pages (dashboard, scan, results, etc)
+│   ├── src/pages/        # dashboard, login, scan, results, history, reports, reassess
+│   ├── src/context/      # auth state
 │   ├── src/App.jsx       # main layout with sidebar
 │   ├── src/api.js        # API calls to backend
+│   ├── Dockerfile
 │   └── package.json
 │
-├── threatguard/           # python scanning modules
-│   ├── database/          # SQLAlchemy models
-│   ├── modules/           # scanner, privacy analyzer, scoring, etc
-│   └── utils/             # helpers and validators
+├── threatguard/          # python scanning modules
+│   ├── database/         # SQLAlchemy models
+│   ├── modules/          # scanner, privacy analyzer, scoring, pdf, reassessment
+│   ├── tests/            # unit tests
+│   └── utils/            # helpers and validators
 │
-├── database/              # MySQL schema (reference)
+├── database/             # MySQL schema (reference)
 │   ├── schema.sql
 │   ├── seed.sql
+│   ├── views.sql
+│   ├── fix_guides.sql
 │   └── queries.sql
 │
 └── docker-compose.yml
@@ -31,24 +37,15 @@ A web app that scans websites for security vulnerabilities and privacy issues. B
 
 ## Architecture
 
-The diagram below presents the system architecture. Some pictured items—such as
-XSS/SQL injection testing, external threat-intelligence APIs, Tailwind CSS, and
-MySQL/PostgreSQL runtime support—are conceptual and are not part of the current
-implementation. ThreatGuard currently performs passive website checks, uses
-React + Vite, Flask, and SQLAlchemy with SQLite by default.
-
 ![ThreatGuard system architecture](docs/threatguard-architecture.png)
 
 ## Methodology / Workflow
 
-The illustration below presents a conceptual end-to-end workflow. Some shown
-capabilities, including XSS/SQLi detection and automatically applying fixes,
-are not implemented in the current ThreatGuard scanner. The implemented flow
-uses authorized, passive checks and provides guidance for owners to apply fixes.
-
-![Conceptual ThreatGuard methodology and workflow](docs/threatguard-methodology.png)
+![ThreatGuard methodology and workflow](docs/threatguard-methodology.png)
 
 ## How to Run
+
+### Option 1: Local Setup
 
 **Backend:**
 ```
@@ -65,35 +62,50 @@ npm run dev
 ```
 Opens at http://localhost:3000
 
-Both need to be running at the same time. The frontend automatically sends API requests to the backend through the Vite proxy.
+Both need to be running at the same time. The frontend sends API requests to the backend through the Vite proxy.
+
+### Option 2: Docker
+
+```
+docker compose up --build
+```
+Opens at http://localhost:3000 (Nginx serves the React build and proxies `/api` to the Flask container).
 
 ## What it Does
 
+- User registration & login (all scan history and reports are private per user account)
 - Scans any public website URL
-- Checks HTTPS, TLS certificates, security headers (CSP, HSTS, etc)
+- Checks HTTPS, TLS certificates, security headers (CSP, HSTS, etc.)
 - Checks cookie security flags (Secure, HttpOnly, SameSite)
 - Detects third-party trackers and analytics scripts
 - Checks if the site has a privacy policy
-- Gives a Trust Score out of 100
-- Can generate PDF reports
-- Compare old and new scans to track improvements
+- Calculates Security, Privacy, and Trust Scores out of 100
+- Generates downloadable PDF reports for any scan
+- Tracks scan history per user per website and compares Before vs After quality when a site is rescanned
 
 ## API Endpoints
 
 | Method | URL | What it does |
 |--------|-----|-------------|
-| POST | /api/scan | scan a website |
-| GET | /api/scans | list all scans |
-| GET | /api/scans/:id | get scan details |
-| GET | /api/dashboard | dashboard stats |
-| GET | /api/scans/:id/findings | get findings |
-| POST | /api/scans/:id/report | generate PDF |
-| POST | /api/reassess | compare two scans |
-| GET | /api/history | scan history |
+| GET | `/api/health` | health check |
+| POST | `/api/auth/register` | create user account |
+| POST | `/api/auth/login` | sign in and get bearer token |
+| GET | `/api/auth/me` | get current logged-in user |
+| POST | `/api/scan` | scan a website |
+| GET | `/api/scans` | list user's completed scans |
+| GET | `/api/scans/:id` | get scan details and previous comparison |
+| GET | `/api/dashboard` | user dashboard stats |
+| GET | `/api/scans/:id/findings` | get findings for a scan |
+| POST | `/api/scans/:id/explain` | add AI explanations (optional) |
+| POST | `/api/scans/:id/report` | generate PDF report |
+| GET | `/api/scans/:id/report/download` | download PDF report |
+| GET | `/api/reassess/websites` | list rescanned websites |
+| POST | `/api/reassess` | compare before and after scans |
+| GET | `/api/history` | user's per-website scan history |
 
 ## Database
 
-Uses SQLite with SQLAlchemy ORM. Tables: users, websites, scans, findings, reports.
+Uses SQLite with SQLAlchemy ORM. Tables: `users`, `websites`, `scans`, `findings`, `reports`, `workspace_settings`, `workspace_tickets`, `risk_states`.
 Database file gets created automatically when you first run the backend.
 
 MySQL reference schema is in the `database/` folder.
@@ -101,91 +113,18 @@ MySQL reference schema is in the `database/` folder.
 ## Tech Stack
 
 - **Frontend:** React, Vite, React Router, Recharts, Axios
-- **Backend:** Flask, Flask-CORS
+- **Backend:** Flask, Flask-CORS, Werkzeug, itsdangerous
 - **Database:** SQLite + SQLAlchemy
 - **Scanning:** requests, BeautifulSoup, ssl module
 - **Reports:** ReportLab
 - **AI:** Groq API (optional - for explaining findings)
 
-## Local before-and-after demo (development only)
-
-This demo runs a deliberately simple site on `127.0.0.1:8765`. At first it
-omits the Content-Security-Policy (CSP) header. ThreatGuard's normal protections
-continue to block local/private targets. The backend permits only this exact
-loopback demo origin when both `APP_ENV=development` and
-`THREATGUARD_LOCAL_DEMO=1` are set. Do not enable this option in production.
-
-### 1. Start the demo website
-
-Open PowerShell at the repository root:
-
-```powershell
-$env:DEMO_ADD_CSP = "0"
-py .\demo-site\server.py
-```
-
-Leave this window running. Open `http://127.0.0.1:8765` in a browser to see the
-demo page. The server listens on loopback only; it is not exposed to your LAN.
-
-### 2. Start the backend with the demo-only opt-in
-
-Open a second PowerShell window at the repository root. This command assumes
-the virtual environment is in the parent project folder. If yours is elsewhere,
-use that Python executable instead.
-
-```powershell
-$env:APP_ENV = "development"
-$env:THREATGUARD_LOCAL_DEMO = "1"
-$env:PORT = "5055"
-..\.venv\Scripts\python.exe backend\run.py
-```
-
-Leave this window running. Open a third PowerShell window and start the frontend:
-
-```powershell
-npm run dev --prefix frontend-react
-```
-
-### 3. Run the first scan
-
-Open `http://localhost:3000`, sign in, and open **Scan Website**. Enter
-`http://127.0.0.1:8765`, tick the authorization checkbox, and start the scan.
-The report should include **Missing Content-Security-Policy Header**.
-
-### 4. Apply the fix, then scan again
-
-Stop only the demo server with **Ctrl+C** in its window. Restart it with CSP
-enabled:
-
-```powershell
-$env:DEMO_ADD_CSP = "1"
-py .\demo-site\server.py
-```
-
-In ThreatGuard, scan `http://127.0.0.1:8765` again, confirming authorization.
-The second report should show the CSP header present and updated scores. Open
-**Reassessment** to compare the two completed scans.
-
-### Screenshots for your presentation
-
-After running the demo, capture (1) the first report with the missing CSP
-finding, (2) the second report after the fix, and (3) the reassessment view.
-Save the images under `docs/screenshots/` and add them to the README before
-presenting. Use screenshots of your actual runs, not example or fabricated
-results.
-
-### Safety limits
-
-- The local exception requires development mode and the explicit opt-in.
-- Only `http://127.0.0.1:8765` is allowed; other local/private targets remain
-  blocked, including redirect destinations.
-- The demo server binds to `127.0.0.1` and the scanner makes read-only GETs.
-
 ## Environment Variables
 
-Create a `.env` file in backend/ (optional):
+Create a `.env` file in `backend/` (optional):
 ```
 GROQ_API_KEY=your_key_here
+SECRET_KEY=your_secret_key
 ```
 
 ## Team

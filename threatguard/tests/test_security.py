@@ -36,18 +36,18 @@ def _make_response(
 
 
 class TestHTTPSDetection(unittest.TestCase):
-    """Test case 1: HTTP-only website → no_https finding."""
+    """Test case 1: HTTP-only website -> no_https finding."""
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_http_site_flags_no_https(self, mock_get):
         mock_get.return_value = _make_response(url="http://example.com")
         findings = run_security_scan("http://example.com")
         names = [f["finding_name"] for f in findings]
         self.assertIn("HTTPS Not Used", names, "Expected 'HTTPS Not Used' finding for HTTP site.")
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_https_site_no_https_finding(self, mock_get):
-        """Test case 2: HTTPS website → no no_https finding."""
+        """Test case 2: HTTPS website -> no no_https finding."""
         mock_get.return_value = _make_response(
             url="https://example.com",
             headers={
@@ -67,9 +67,9 @@ class TestHTTPSDetection(unittest.TestCase):
 class TestSecurityHeaders(unittest.TestCase):
     """Test cases for security header detection."""
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_missing_hsts(self, mock_get):
-        """Test case 3: Missing HSTS → no_hsts finding."""
+        """Test case 3: Missing HSTS -> no_hsts finding."""
         mock_get.return_value = _make_response(
             url="https://example.com",
             headers={}  # No HSTS
@@ -78,9 +78,9 @@ class TestSecurityHeaders(unittest.TestCase):
         names = [f["finding_name"] for f in findings]
         self.assertIn("Missing HSTS Header", names)
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_missing_csp(self, mock_get):
-        """Test case 4: Missing CSP → no_csp finding."""
+        """Test case 4: Missing CSP -> no_csp finding."""
         mock_get.return_value = _make_response(
             url="https://example.com",
             headers={"Strict-Transport-Security": "max-age=31536000"}
@@ -89,9 +89,9 @@ class TestSecurityHeaders(unittest.TestCase):
         names = [f["finding_name"] for f in findings]
         self.assertIn("Missing Content-Security-Policy Header", names)
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_all_headers_present(self, mock_get):
-        """Test case 5: All headers present → no missing-header findings."""
+        """Test case 5: All headers present -> no missing-header findings."""
         mock_get.return_value = _make_response(
             url="https://example.com",
             headers={
@@ -113,7 +113,7 @@ class TestSecurityHeaders(unittest.TestCase):
 class TestCookieSecurity(unittest.TestCase):
     """Test cases for cookie security flags."""
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_cookie_missing_secure_flag(self, mock_get):
         """Test case 6: Cookie without Secure flag."""
         mock_resp = _make_response(url="https://example.com")
@@ -126,7 +126,7 @@ class TestCookieSecurity(unittest.TestCase):
         names = [f["finding_name"] for f in findings]
         self.assertIn("Cookies Missing Secure Flag", names)
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_cookie_missing_httponly_flag(self, mock_get):
         """Test case 7: Cookie without HttpOnly flag."""
         mock_resp = _make_response(url="https://example.com")
@@ -142,7 +142,7 @@ class TestCookieSecurity(unittest.TestCase):
 class TestFindingStructure(unittest.TestCase):
     """Validate that findings have the required fields."""
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_finding_has_required_fields(self, mock_get):
         """All findings must have required fields."""
         mock_get.return_value = _make_response(url="https://example.com", headers={})
@@ -152,7 +152,7 @@ class TestFindingStructure(unittest.TestCase):
             for field in required_fields:
                 self.assertIn(field, f, f"Finding missing field: {field}")
 
-    @patch("modules.security_scanner.requests.get")
+    @patch("modules.security_scanner.safe_get")
     def test_severity_values_valid(self, mock_get):
         """Severity must be one of the five defined levels."""
         mock_get.return_value = _make_response(url="https://example.com", headers={})

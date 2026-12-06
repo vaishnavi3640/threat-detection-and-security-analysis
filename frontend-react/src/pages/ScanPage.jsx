@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Shield, Zap, Lock, Eye } from 'lucide-react'
+import { Search, Shield, Zap, Lock, Eye, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../api'
 import '../components/shared.css'
@@ -94,7 +94,8 @@ export default function ScanPage() {
       </div>
 
       <div className="alert alert-warn" style={{ marginTop: 20 }}>
-        ⚠️ Only scan websites you own or are authorized to test. All scans are passive and non-intrusive.
+        <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+        <span>Only scan websites you own or are authorized to test. All scans are passive and non-intrusive.</span>
       </div>
     </div>
   )

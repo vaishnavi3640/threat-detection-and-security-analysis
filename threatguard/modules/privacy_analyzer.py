@@ -88,7 +88,7 @@ def run_privacy_scan(url: str) -> list[dict]:
     parsed = urlparse(url)
     base_domain = parsed.hostname or ""
 
-    # ── Fetch the page ────────────────────────────────────────────────────────
+    # Fetch the page
     try:
         response = safe_get(
             url, timeout=_TIMEOUT, headers=_HEADERS,
@@ -110,7 +110,7 @@ def run_privacy_scan(url: str) -> list[dict]:
 
     soup = BeautifulSoup(html, "html.parser")
 
-    # ── 1. Cookie analysis ────────────────────────────────────────────────────
+    # 1. Cookie analysis
     first_party: list[str] = []
     third_party: list[str] = []
 
@@ -150,7 +150,7 @@ def run_privacy_scan(url: str) -> list[dict]:
             "recommendation": "Ensure session cookies are cleared when the user logs out.",
         })
 
-    # ── 2 & 3. External domain and tracker detection ──────────────────────────
+    # 2 & 3. External domain and tracker detection
     external_domains: set[str] = set()
     tracker_hits: dict[str, list[str]] = {}  # category → [domains]
 
@@ -250,7 +250,7 @@ def run_privacy_scan(url: str) -> list[dict]:
             ),
         })
 
-    # ── 4. Privacy policy detection ───────────────────────────────────────────
+    # 4. Privacy policy detection
     privacy_page_found = False
     privacy_page_url = ""
 
@@ -296,7 +296,7 @@ def run_privacy_scan(url: str) -> list[dict]:
             "evidence": "No privacy policy link or page found on the homepage or common paths.",
         })
     else:
-        # ── 5. Privacy disclosure keyword check ───────────────────────────────
+        # 5. Privacy disclosure keyword check
         try:
             priv_resp = safe_get(
                 privacy_page_url, timeout=10, headers=_HEADERS,

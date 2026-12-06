@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from database.models import Base
 
-# ── Resolve database path ──────────────────────────────────────────────────────
+# Resolve database path
 _DB_FILE = os.environ.get("DATABASE_URL", "sqlite:///threatguard.db")
 # Support both "sqlite:///..." and plain file paths
 if not _DB_FILE.startswith("sqlite"):

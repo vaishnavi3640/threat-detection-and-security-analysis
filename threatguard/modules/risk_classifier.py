@@ -9,7 +9,7 @@ The AI layer must NEVER override these values.
 """
 from __future__ import annotations
 
-# ── Severity penalty table (used by scoring_engine) ──────────────────────────
+# Severity penalty table (used by scoring_engine)
 SEVERITY_PENALTIES: dict[str, float] = {
     "Critical": 25.0,
     "High": 15.0,
@@ -18,7 +18,7 @@ SEVERITY_PENALTIES: dict[str, float] = {
     "Informational": 0.0,
 }
 
-# ── Static rule definitions ───────────────────────────────────────────────────
+# Static rule definitions
 # Each rule maps a finding key → (severity, confidence, impact, recommendation)
 SECURITY_RULES: dict[str, dict] = {
     "no_https": {

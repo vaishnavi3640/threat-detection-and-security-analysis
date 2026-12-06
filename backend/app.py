@@ -537,11 +537,18 @@ def ai_explain(scan_id):
         ]
 
         explained = explain_all_findings(findings_dicts)
-        for f, ex in zip(findings, explained):
-            f.ai_explanation = ex.get("ai_explanation", "")
+        result = []
+        for idx, f in enumerate(findings):
+            explanation = explained.get(idx, "")
+            f.ai_explanation = explanation
+            result.append({
+                "id": f.id,
+                "finding_name": f.finding_name,
+                "ai_explanation": explanation,
+            })
         db.commit()
 
-        return jsonify(explained)
+        return jsonify(result)
     finally:
         db.close()
 
