@@ -1,5 +1,6 @@
 # Flask backend for ThreatGuard
-# handles auth, website scanning, history, comparison, and PDF reports
+# handles auth, website scanning, history, comparison, PDF reports, and workspace endpoints
+from datetime import datetime
 from functools import wraps
 import os
 import re
@@ -16,7 +17,10 @@ from werkzeug.security import generate_password_hash, check_password_hash
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'threatguard'))
 
 from database.db import init_db, get_session
-from database.models import User, Website, Scan, Finding, Report
+from database.models import (
+    User, Website, Scan, Finding, Report,
+    WorkspaceSetting, WorkspaceTicket, RiskState,
+)
 from modules.security_scanner import run_security_scan
 from modules.privacy_analyzer import run_privacy_scan
 from modules.scoring_engine import calculate_scores, get_severity_distribution, top_recommendations
@@ -96,6 +100,7 @@ def require_auth(fn):
             if not user:
                 return jsonify({"error": "User account not found."}), 401
             g.current_user = _user_dict(user)
+            g.user_id = user.id
         finally:
             db.close()
 
@@ -184,7 +189,12 @@ def register():
         db.refresh(user)
 
         token = _create_token(user.id)
-        return jsonify({"token": token, "user": _user_dict(user)}), 201
+        return jsonify({
+            "token": token,
+            "access_token": token,
+            "token_type": "Bearer",
+            "user": _user_dict(user),
+        }), 201
     finally:
         db.close()
 
@@ -207,7 +217,12 @@ def login():
             return jsonify({"error": "Invalid username/email or password"}), 401
 
         token = _create_token(user.id)
-        return jsonify({"token": token, "user": _user_dict(user)})
+        return jsonify({
+            "token": token,
+            "access_token": token,
+            "token_type": "Bearer",
+            "user": _user_dict(user),
+        })
     finally:
         db.close()
 
@@ -750,5 +765,177 @@ def history():
         db.close()
 
 
+# Workspace settings, tickets & risk states
+@app.route("/api/settings", methods=["GET", "PUT"])
+@require_auth
+def workspace_settings():
+    db = get_session()
+    try:
+        setting = db.query(WorkspaceSetting).filter_by(user_id=g.user_id).first()
+        if not setting:
+            user = db.query(User).filter_by(id=g.user_id).first()
+            setting = WorkspaceSetting(
+                user_id=g.user_id,
+                primary_contact=user.email if user else "",
+            )
+            db.add(setting)
+            db.commit()
+            db.refresh(setting)
+        if request.method == "PUT":
+            data = request.get_json(silent=True) or {}
+            if "workspace_name" in data:
+                setting.workspace_name = str(data["workspace_name"])[:120]
+            if "primary_contact" in data:
+                setting.primary_contact = str(data["primary_contact"])[:120]
+            for key, field in (
+                ("email_notifications", "email_notifications"),
+                ("privacy_checks", "privacy_checks"),
+                ("owasp_references", "owasp_references"),
+            ):
+                if key in data:
+                    setattr(setting, field, bool(data[key]))
+            db.commit()
+        return jsonify({
+            "workspace_name": setting.workspace_name,
+            "primary_contact": setting.primary_contact,
+            "email_notifications": setting.email_notifications,
+            "privacy_checks": setting.privacy_checks,
+            "owasp_references": setting.owasp_references,
+        })
+    finally:
+        db.close()
+
+
+@app.route("/api/tickets", methods=["GET", "POST"])
+@require_auth
+def workspace_tickets():
+    db = get_session()
+    try:
+        if request.method == "POST":
+            data = request.get_json(silent=True) or {}
+            subject = str(data.get("subject", "")).strip()
+            area = str(data.get("area", "Security")).strip()
+            if not subject or len(subject) > 200:
+                return jsonify({"error": "Ticket subject must be between 1 and 200 characters."}), 400
+            if area not in {"Security", "Privacy", "Other"}:
+                return jsonify({"error": "Choose Security, Privacy, or Other for the ticket area."}), 400
+            user = db.query(User).filter_by(id=g.user_id).first()
+            now = datetime.utcnow()
+            ticket = WorkspaceTicket(
+                user_id=g.user_id,
+                subject=subject,
+                area=area,
+                owner=user.username if user else "Workspace",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(ticket)
+            db.commit()
+            db.refresh(ticket)
+            return jsonify({
+                "id": f"WS-{ticket.id}",
+                "ticket_id": ticket.id,
+                "subject": ticket.subject,
+                "area": ticket.area,
+                "owner": ticket.owner,
+                "status": ticket.status,
+                "updated": ticket.updated_at.isoformat() if ticket.updated_at else None,
+            }), 201
+
+        tickets = (
+            db.query(WorkspaceTicket)
+            .filter_by(user_id=g.user_id)
+            .order_by(WorkspaceTicket.created_at.desc())
+            .all()
+        )
+        return jsonify([
+            {
+                "id": f"WS-{item.id}",
+                "ticket_id": item.id,
+                "subject": item.subject,
+                "area": item.area,
+                "owner": item.owner,
+                "status": item.status,
+                "updated": item.updated_at.isoformat() if item.updated_at else None,
+            }
+            for item in tickets
+        ])
+    finally:
+        db.close()
+
+
+@app.route("/api/tickets/<int:ticket_id>", methods=["PATCH"])
+@require_auth
+def update_workspace_ticket(ticket_id):
+    data = request.get_json(silent=True) or {}
+    status = str(data.get("status", ""))
+    if status not in {"Open", "In progress", "Resolved"}:
+        return jsonify({"error": "Ticket status must be Open, In progress, or Resolved."}), 400
+    db = get_session()
+    try:
+        ticket = db.query(WorkspaceTicket).filter_by(id=ticket_id, user_id=g.user_id).first()
+        if not ticket:
+            return jsonify({"error": "Ticket not found."}), 404
+        ticket.status = status
+        ticket.updated_at = datetime.utcnow()
+        db.commit()
+        return jsonify({
+            "id": f"WS-{ticket.id}",
+            "ticket_id": ticket.id,
+            "subject": ticket.subject,
+            "area": ticket.area,
+            "owner": ticket.owner,
+            "status": ticket.status,
+            "updated": ticket.updated_at.isoformat(),
+        })
+    finally:
+        db.close()
+
+
+@app.route("/api/risk-states", methods=["GET", "PUT"])
+@require_auth
+def risk_states():
+    db = get_session()
+    try:
+        if request.method == "GET":
+            rows = db.query(RiskState).filter_by(user_id=g.user_id).all()
+            return jsonify({str(row.finding_id): row.status for row in rows})
+        data = request.get_json(silent=True) or {}
+        try:
+            finding_id = int(data.get("finding_id"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "A valid finding_id is required."}), 400
+        status = str(data.get("status", ""))
+        if status not in {"Open", "Review", "Accepted", "Resolved"}:
+            return jsonify({"error": "Choose Open, Review, Accepted, or Resolved."}), 400
+        owned = (
+            db.query(Finding.id)
+            .join(Scan)
+            .join(Website)
+            .filter(Finding.id == finding_id, Website.user_id == g.user_id)
+            .first()
+        )
+        if not owned:
+            return jsonify({"error": "Finding not found."}), 404
+        state = db.query(RiskState).filter_by(user_id=g.user_id, finding_id=finding_id).first()
+        if not state:
+            state = RiskState(user_id=g.user_id, finding_id=finding_id)
+            db.add(state)
+        state.status = status
+        state.updated_at = datetime.utcnow()
+        db.commit()
+        return jsonify({
+            "finding_id": finding_id,
+            "status": state.status,
+            "updated_at": state.updated_at.isoformat(),
+        })
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    app.run(
+        debug=os.environ.get("FLASK_DEBUG", "0") == "1",
+        host=os.environ.get("HOST", "0.0.0.0"),
+        port=int(os.environ.get("PORT", "5000")),
+    )
