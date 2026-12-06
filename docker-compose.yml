@@ -1,4 +1,3 @@
-version: '3.9'
 services:
   backend:
     build:
@@ -10,6 +9,8 @@ services:
       - ./threatguard:/app/threatguard
     environment:
       - DATABASE_URL=sqlite:////app/threatguard/threatguard.db
+      - FLASK_DEBUG=0
+      - SECRET_KEY=${SECRET_KEY:-threatguard-dev-secret-key-2026}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
     restart: unless-stopped
 
