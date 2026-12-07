@@ -15,18 +15,7 @@ from modules.risk_classifier import SEVERITY_PENALTIES
 
 
 def calculate_scores(findings: list[dict]) -> dict[str, float]:
-    """
-    Calculate Security, Privacy and Trust scores from a list of findings.
-
-    Parameters
-    ----------
-    findings : list of dicts
-        Each dict must contain at least 'severity' and 'category' keys.
-
-    Returns
-    -------
-    dict with keys: security_score, privacy_score, trust_score
-    """
+    """Calculate security, privacy, and trust scores (0-100) from findings."""
     security_penalty = 0.0
     privacy_penalty = 0.0
 

@@ -33,18 +33,7 @@ _HEADERS = {
 
 
 def run_security_scan(url: str) -> list[dict]:
-    """
-    Run all passive security checks on the given URL.
-
-    Parameters
-    ----------
-    url : str  – fully-qualified URL (https://example.com)
-
-    Returns
-    -------
-    list of finding dicts, each containing:
-        finding_name, category, severity, confidence, evidence, impact, recommendation
-    """
+    """Run passive security checks on the URL and return a list of findings."""
     findings: list[dict] = []
 
     parsed = urlparse(url)

@@ -31,14 +31,18 @@ from utils.validators import validate_url, sanitise_url
 from utils.helpers import severity_color, score_color, score_label, get_domain
 
 app = Flask(__name__)
+default_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+extra_origins = [
+    o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()
+]
 CORS(
     app,
-    origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    origins=default_origins + extra_origins,
     expose_headers=["Content-Disposition"],
 )
 

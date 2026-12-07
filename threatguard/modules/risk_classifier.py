@@ -293,20 +293,7 @@ PRIVACY_RULES: dict[str, dict] = {
 
 
 def classify_finding(rule_key: str, category: str = "security") -> dict:
-    """
-    Look up the static rule for a finding and return classification data.
-
-    Parameters
-    ----------
-    rule_key : str
-        The key into SECURITY_RULES or PRIVACY_RULES.
-    category : str
-        'security' or 'privacy'.
-
-    Returns
-    -------
-    dict with keys: severity, confidence, impact, recommendation
-    """
+    """Look up severity, confidence, impact, and recommendation for a rule key."""
     rules = SECURITY_RULES if category == "security" else PRIVACY_RULES
     rule = rules.get(rule_key, {})
     return {

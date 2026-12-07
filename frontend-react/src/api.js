@@ -1,9 +1,11 @@
 import axios from 'axios'
 
 const TOKEN_KEY = 'threatguard_token'
+const rawBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '')
+const baseURL = rawBase ? (rawBase.endsWith('/api') ? rawBase : `${rawBase}/api`) : '/api'
 
 const api = axios.create({
-  baseURL: '/api',
+  baseURL,
   timeout: 120000,
   headers: { 'Content-Type': 'application/json' },
 })

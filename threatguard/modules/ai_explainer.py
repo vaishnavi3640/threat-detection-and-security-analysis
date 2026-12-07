@@ -69,21 +69,7 @@ def is_ai_available() -> bool:
 
 
 def explain_finding(finding: dict, client=None) -> str:
-    """
-    Generate an AI explanation for a single finding.
-
-    Parameters
-    ----------
-    finding : dict
-        Must contain finding_name, severity, confidence, evidence,
-        impact, recommendation.
-    client : Groq | None
-        Optionally pass a pre-created client for efficiency.
-
-    Returns
-    -------
-    str  – AI-generated explanation, or a fallback message.
-    """
+    """Return a plain-language explanation for a finding, or a fallback message."""
     if client is None:
         client = get_groq_client()
 
@@ -112,13 +98,7 @@ def explain_finding(finding: dict, client=None) -> str:
 
 
 def explain_all_findings(findings: list[dict]) -> dict[int, str]:
-    """
-    Generate AI explanations for a list of findings.
-
-    Returns
-    -------
-    dict mapping finding index → explanation string
-    """
+    """Return a dict mapping finding index to its explanation string."""
     client = get_groq_client()
     results: dict[int, str] = {}
     for i, finding in enumerate(findings):

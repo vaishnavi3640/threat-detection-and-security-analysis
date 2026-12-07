@@ -24,14 +24,7 @@ _BLOCKED_PREFIXES = (
 
 
 def validate_url(url: str) -> tuple[bool, str]:
-    """
-    Validate a user-supplied URL.
-
-    Returns
-    -------
-    (True, normalised_url)  if the URL is acceptable.
-    (False, error_message)  if the URL is rejected.
-    """
+    """Validate a URL and return (True, normalised_url) or (False, error_message)."""
     url = url.strip()
 
     # Prepend scheme if missing

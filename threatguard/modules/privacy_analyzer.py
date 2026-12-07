@@ -76,13 +76,7 @@ def _same_site(host: str, base_host: str) -> bool:
 
 
 def run_privacy_scan(url: str) -> list[dict]:
-    """
-    Run all passive privacy checks on the given URL.
-
-    Returns
-    -------
-    list of finding dicts
-    """
+    """Run all passive privacy checks on the given URL and return findings."""
     findings: list[dict] = []
 
     parsed = urlparse(url)
