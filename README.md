@@ -2,6 +2,11 @@
 
 A web application that scans public websites for security vulnerabilities and privacy issues. Users sign in to run scans, download PDF reports, keep private per-website scan history, and compare Before vs After quality whenever a site is rescanned.
 
+## Live Website
+
+- **Frontend (Netlify)**: https://threatguard-security-analysis.netlify.app
+- **Backend API (Railway)**: https://threatguard-api-production.up.railway.app
+
 ## Project Structure
 
 ```text
