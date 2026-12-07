@@ -6,17 +6,18 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from database.models import Base
 
-# Resolve database path
-_DB_FILE = os.environ.get("DATABASE_URL", "sqlite:///threatguard.db")
-# Support both "sqlite:///..." and plain file paths
-if not _DB_FILE.startswith("sqlite"):
+_THREATGUARD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DEFAULT_DB = os.path.join(_THREATGUARD_DIR, "threatguard.db")
+
+_DB_FILE = (os.environ.get("DATABASE_URL") or "").strip() or f"sqlite:///{_DEFAULT_DB}"
+if "://" not in _DB_FILE:
     _DB_FILE = f"sqlite:///{_DB_FILE}"
 
-engine = create_engine(
-    _DB_FILE,
-    connect_args={"check_same_thread": False},  # Required for SQLite + Streamlit
-    echo=False,
-)
+_ENGINE_KWARGS = {"echo": False}
+if _DB_FILE.startswith("sqlite"):
+    _ENGINE_KWARGS["connect_args"] = {"check_same_thread": False}
+
+engine = create_engine(_DB_FILE, **_ENGINE_KWARGS)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

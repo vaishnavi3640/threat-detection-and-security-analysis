@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./backend/
 COPY threatguard/ ./threatguard/
 
-ENV PYTHONPATH=/app/threatguard \
+ENV PYTHONPATH=/app/backend:/app/threatguard \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
     PORT=5000 \
@@ -16,4 +16,4 @@ ENV PYTHONPATH=/app/threatguard \
 
 EXPOSE 5000
 
-CMD ["python", "backend/run.py"]
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-5000} --workers 2 --threads 4 --timeout 120 backend.app:app"]
