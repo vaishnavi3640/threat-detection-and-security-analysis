@@ -14,7 +14,9 @@ from sqlalchemy import or_
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # allow imports from threatguard folder
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'threatguard'))
+_THREATGUARD_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'threatguard'))
+if _THREATGUARD_DIR not in sys.path:
+    sys.path.insert(0, _THREATGUARD_DIR)
 
 from database.db import init_db, get_session
 from database.models import (
