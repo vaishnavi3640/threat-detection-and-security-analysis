@@ -1,0 +1,13 @@
+.git/
+.venv/
+venv/
+.netlify/
+frontend-react/
+database/
+docs/
+__pycache__/
+*.pyc
+threatguard/threatguard.db
+threatguard/outputs/
+*.log
+.env

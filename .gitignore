@@ -47,5 +47,6 @@ frontend-react/dist/
 Thumbs.db
 desktop.ini
 
-# ─── Netlify ────────────────────────────────────────
+# ─── Netlify / Railway ──────────────────────────────
 .netlify/
+.railway/
