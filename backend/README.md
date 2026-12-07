@@ -136,3 +136,12 @@ The response reports resolved, new, and remaining findings, along with score cha
 ## Scan safety
 
 Only assess websites you own or have permission to test. The backend validates submitted URLs and blocks local or private network targets by default. A local demo target is allowed only when the development demo option is explicitly enabled. Checks are passive and do not attempt to exploit vulnerabilities.
+
+
+
+## Running the backend checks
+
+From the project root, run:
+
+```powershell
+py -m unittest discover -s threatguard\tests -v
