@@ -1,3 +1,5 @@
+from backend.app import app
+
 """
 Tests for the security scanner module.
 
@@ -201,7 +203,15 @@ class TestSafeRedirects(unittest.TestCase):
 
 
 
+class TestAPIAuthentication(unittest.TestCase):
+    def test_scan_list_requires_login(self):
+        response = app.test_client().get("/api/scans")
 
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response.get_json()["error"],
+            "Authentication required. Please log in.",
+        )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
